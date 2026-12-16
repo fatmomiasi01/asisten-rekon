@@ -51,10 +51,11 @@ Sejak 16 Desember 2026 repository ini menggantikan `asisten-rekon` di akun lama.
 
 | Versi | Isi |
 |---|---|
-| 1.5.0 (resmi) | **Baca yang sudah direkon dari Histori Bank**: status ✓ semua jurnal sebulan dibaca langsung dari Accurate, jadi rekon bulanan tidak perlu mengolah file mingguan. Pasangan yang tidak pasti diberi status PERLU DICEK. |
+| 1.5.1 (resmi) | Saldo buku untuk laporan rekonsiliasi diambil dari Histori Bank per tanggal akhir periode, karena saldo di layar Accurate ikut memuat jurnal sesudahnya. |
+| 1.5.0 (arsip) | **Baca yang sudah direkon dari Histori Bank**: status ✓ semua jurnal sebulan dibaca langsung dari Accurate, jadi rekon bulanan tidak perlu mengolah file mingguan. Pasangan yang tidak pasti diberi status PERLU DICEK. |
 | 1.4.1 (arsip) | Mutasi bulanan KlikBCA (Excel, kolom Mutasi/Jenis Transaksi) terbaca penuh termasuk saldonya; tanda mingguan tetap terbawa walau bank menulis keterangan sedikit berbeda (mis. "BIF TRANSFER KE" vs "TRANSFER KE"). |
 | 1.4.0 (arsip) | Tanda rekon per baris di file Excel (simpan otomatis di Chrome/Edge), ambil tanda dari file lama, centang manual di Accurate ikut tercatat, tanda "Sudah direkon" / "Sudah diperiksa". Catatan versi 1.2.x dibawa otomatis. |
-| 1.5.0-beta | Sama dengan 1.5.0 + "Centang semua hijau". |
+| 1.5.1-beta | Sama dengan 1.5.1 + "Centang semua hijau". |
 | 1.2.3 (arsip) | Centang satu per satu, Muat semua kartu, cek rentang tanggal, kertas kerja CSV, berita transfer sebagai syarat hijau, deteksi pembatalan, setoran EDC/QRIS, sisa transfer massal dihitung. |
 
 - Kata yang muncul di banyak transaksi bulan itu (mis. *Korset, Roro, Maternity, KOL*) tidak dihitung sebagai bukti kecocokan.
