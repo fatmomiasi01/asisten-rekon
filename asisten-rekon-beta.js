@@ -11,7 +11,7 @@
 (() => {
 'use strict';
 if (window.__AR_ON__) { const b0 = document.getElementById('ar-launch'); if (b0) b0.click(); return; }
-const VERSION = '1.4.0-beta';
+const VERSION = '1.4.1-beta';
 // Fase 3 ("Centang semua hijau") hanya aktif di versi beta sampai disetujui untuk tim.
 const BATCH = true;
 let ackAll = false;
@@ -39,7 +39,10 @@ function normInd(v){
   if (/^(DB|DR|D|DEBIT|DEBET)$/.test(s)) return 'DB';
   return null;
 }
+// Unduhan bulanan KlikBCA menulis saldo sebagai teks ilmiah, mis. "4.9140167498E8".
+const SCI = /^-?\d+(\.\d+)?E[+-]?\d+$/i;
 function parseAmount(v){
+  if (typeof v === 'string' && SCI.test(v.trim())) v = Number(v);
   if (typeof v === 'number') return {v: isFinite(v) ? Math.round(v*100) : null, flag:null};
   let s = String(v ?? '').trim(); if (!s) return {v:null, flag:null};
   let flag = null;
@@ -198,7 +201,7 @@ function berita(desc){
     .replace(/^(TRSF E-BANKING|BI-FAST|SWITCHING|KR OTOMATIS|BYR VIA E-BANKING|FLAZZ BCA|KARTU KREDIT|TRF|TRANSFER)\s*(DB|CR)?\s*-?\s*/, '')
     .replace(/\b\d{4}\/[A-Z]{5}\/[A-Z]{2}\d{5}\b/g, ' ')
     .replace(/\bBCA\d{8,}\b/g, ' ')
-    .replace(/\bBIF (TRANSFER|BIAYA TXN) (KE|DR)\b|\bMBB\b|\/KPO BCA\b/g, ' ')
+    .replace(/\b(?:BIF )?(?:TRANSFER|BIAYA TXN)\s+(?:KE|DR)\b|\bMBB\b|\/KPO BCA\b/g, ' ')
     .replace(/\b\d+([.,]\d+)*\b/g, ' ')
     .replace(/[-\/:]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -439,9 +442,11 @@ const sessionLog = [];
    disimpan di browser (per rekening) DAN di file Excel bertanda ("... - REKON.xlsx"), sehingga bisa dibawa ke
    laptop lain atau dipakai lagi saat rekon bulanan. Satu baris dikenali dari tanggal + nominal + keterangan,
    jadi tandanya tetap ketemu walau filenya diunduh ulang dari bank. */
-const normDesc = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// "BIF" hanya muncul di sebagian jenis unduhan KlikBCA ("BIF TRANSFER KE" vs "TRANSFER   KE"), jadi diabaikan.
+const normDesc = s => String(s || '').toUpperCase().replace(/\bBIF\b/g, '').replace(/[^A-Z0-9]/g, '');
 const baseOf = sig => sig.slice(0, sig.lastIndexOf('#'));
 function signBank(recs){ const seen = {}; recs.forEach(r => { const base = `${r.date}|${r.amt}|${normDesc(r.desc)}`; seen[base] = (seen[base] || 0) + 1; r.sig = base + '#' + seen[base]; }); }
+const nz = s => String(s || '').replace(/^0+/, '');
 const acctDigits = s => (String(s || '').match(/\d{6,}/) || [''])[0];
 const tandaKey = () => 'asisten-rekon-tanda:' + (acctDigits(acc && acc.acct) || (acc && acc.acct) || '');
 const tandaMem = {}; let memOnly = false;
@@ -543,9 +548,54 @@ function markFromFile(x, amt){
   // Status "SUDAH ..." yang diketik sendiri di Excel juga dihormati.
   return {man:true, at:d.t, note: d.c || (x.data ? '' : [x.no, x.note].filter(Boolean).join(' · ')) || 'Ditandai di Excel', ...(refs.length ? {refs} : {})};
 }
+const markId = t => (t.refs || []).map(r => r.no + '@' + r.at).sort().join('+') || (t.man ? 'man' : 'cek');
+function mergeMark(cur, t, amt){
+  (t.refs || []).forEach(r => { if (!(cur.refs || []).some(q => q.no === r.no && (q.at === r.at || q.p === amt))) (cur.refs || (cur.refs = [])).push(r); });
+  if (stateOf(cur, amt) !== 'done' && t.man) { cur.man = true; cur.note = t.note; cur.at = t.at; }
+  if (t.cek && !cur.cek && !stateOf(cur, amt)) { cur.cek = true; cur.note = t.note; cur.at = t.at; }
+}
+// Kemiripan dua keterangan (0..1). No. referensi BCA atau kode tanggal yang berbeda = pasti transaksi lain.
+const refBca = s => (s.match(/BCA(\d{15})/) || [])[1], kodeTgl = s => (s.match(/(?:DB|CR)(\d{4})(?:FT|PY)[A-Z]{3}/) || [])[1];
+function mirip(a, b){
+  if (a === b) return 1;
+  const ra = refBca(a), rb = refBca(b), ka = kodeTgl(a), kb = kodeTgl(b);
+  if (ra && rb) return ra === rb ? 1 : 0;
+  if (ka && kb && ka !== kb) return 0;
+  const g = new Map(); let n = 0;
+  for (let i = 0; i < a.length - 1; i++) { const x = a.substr(i, 2); g.set(x, (g.get(x) || 0) + 1); }
+  for (let i = 0; i < b.length - 1; i++) { const x = b.substr(i, 2), c = g.get(x) || 0; if (c) { n++; g.set(x, c - 1); } }
+  return a.length + b.length > 2 ? 2 * n / (a.length + b.length - 2) : 0;
+}
+/* Unduhan mingguan dan bulanan dari bank bisa menulis keterangan yang sedikit berbeda untuk transaksi yang sama.
+   Tanda yang barisnya tidak ketemu persis dipindahkan ke baris yang nominal dan tanggalnya sama serta keterangannya
+   mirip. Kalau ada dua calon yang sama kuat tapi berbeda isi, tidak ditebak. Hasil: jumlah tanda yang tidak ketemu. */
+let needAdopt = false;
+function adopt(){
+  const m = readTanda(), recs = bankData.recs, set = bankData.sigSet, ds = recs.map(b => b.date), lo = Math.min(...ds), hi = Math.max(...ds);
+  const orphans = Object.keys(m).filter(s => !set.has(s) && +s.split('|')[0] >= lo - 4 * DAY && +s.split('|')[0] <= hi + 4 * DAY).sort();
+  if (!orphans.length) return 0;
+  const byAmt = new Map(), paired = new Set(); let lost = 0;
+  recs.forEach(b => { if (!byAmt.has(b.amt)) byAmt.set(b.amt, []); byAmt.get(b.amt).push(b); });
+  for (const s of orphans) {
+    const p = baseOf(s).split('|'), date = +p[0], amt = +p[1], desc = normDesc(p[2]);
+    const cand = (byAmt.get(amt) || []).map(b => { const d = normDesc(b.desc), gap = Math.abs(b.date - date), sim = mirip(desc, d), k = kodeTgl(desc);
+      return {b, d, sim, ok: gap === 0 ? sim >= 0.72 : gap <= 4 * DAY && !!k && k === kodeTgl(d) && sim >= 0.93}; }).filter(c => c.ok).sort((x, y) => y.sim - x.sim);
+    const top = cand.filter(c => c.sim >= cand[0].sim - 0.03);
+    if (!top.length || top.some(c => c.d !== top[0].d)) { if (date >= lo && date <= hi) lost++; continue; }
+    const id = markId(m[s]), same = top.find(c => m[c.b.sig] && !paired.has(c.b.sig) && markId(m[c.b.sig]) === id);
+    let to = same;
+    if (!to && top.length > 1) to = top.find(c => !stateOf(m[c.b.sig], amt));
+    if (!to && top.length === 1) to = top[0];
+    if (!to) { lost++; continue; }
+    if (!same) mergeMark(m[to.b.sig] || (m[to.b.sig] = {}), m[s], amt);
+    paired.add(to.b.sig); delete m[s];
+  }
+  writeTanda(m);
+  return lost;
+}
 // Menggabungkan tanda dari file ke catatan browser tanpa menghitung centang yang sama dua kali.
 function harvest(recs, marks){
-  const m = readTanda(), id = t => (t.refs || []).map(r => r.no + '@' + r.at).sort().join('+') || (t.man ? 'man' : 'cek');
+  const m = readTanda(), id = markId;
   const times = {}, had = {}, seen = {}; let added = 0;
   recs.forEach(b => { const x = baseOf(b.sig); times[x] = (times[x] || 0) + 1; });
   for (const s in m) { const x = baseOf(s) + '~' + id(m[s]); had[x] = (had[x] || 0) + 1; }
@@ -555,9 +605,7 @@ function harvest(recs, marks){
     const base = baseOf(b.sig);
     if (times[base] === 1) {
       const cur = m[b.sig] || (m[b.sig] = {}), before = JSON.stringify(cur);
-      (t.refs || []).forEach(r => { if (!(cur.refs || []).some(q => q.no === r.no && (q.at === r.at || q.p === b.amt))) (cur.refs || (cur.refs = [])).push(r); });
-      if (stateOf(cur, b.amt) !== 'done' && t.man) { cur.man = true; cur.note = t.note; cur.at = t.at; }
-      if (t.cek && !cur.cek && !stateOf(cur, b.amt)) { cur.cek = true; cur.note = t.note; cur.at = t.at; }
+      mergeMark(cur, t, b.amt);
       if (JSON.stringify(cur) !== before) added++;
     } else {
       // Beberapa baris kembar persis (tanggal, nominal, keterangan sama): pakai baris kembar pertama yang masih kosong.
@@ -658,6 +706,7 @@ function buildMarked(){
   const val = (v, j, x) => {
     if (v instanceof Date) { const s = Math.round(((v.getTime() - v.getTimezoneOffset() * 60000) / DAY + 25569) * 1440) / 1440; return s % 1 ? [s, 'dt'] : [s, 'd']; }
     if (typeof v === 'number') return [v, nums.includes(j) ? 'n' : 't'];
+    if (SCI.test(String(v).trim())) return [Number(v), 'n'];
     if (x && j === mp.date && /^['"`]?\d{1,2}[-\/]\d{1,2}([-\/]\d{2,4})?$/.test(String(v).trim())) return [x.rec.date / DAY + 25569, 'd'];
     if (x && nums.includes(j) && /\d/.test(v) && !/[A-Za-z]/.test(v)) { const p = parseAmount(v); if (p.v != null) return [p.v / 100, 'n']; }
     return [v == null ? '' : String(v), 't'];
@@ -863,10 +912,11 @@ function run(){
   acc = readAccurate();
   if (acc.error || !bankData) { result = null; clearMarks(); render(); return; }
   // Rekening di layar diganti tapi file mutasinya masih rekening lain: jangan cocokkan apa pun.
-  const accDigits = (acc.acct.match(/\d{6,}/) || [''])[0];
+  const accDigits = nz(acctDigits(acc.acct));
   if (bankData.acctNo && accDigits && bankData.acctNo !== accDigits) { result = null; clearMarks(); render(); return; }
   // Tanda yang sudah ada di file (file bertanda dari sesi atau laptop lain) digabung sekali saat file dibuka.
   if (bankData.marks) { const n = harvest(bankData.recs, bankData.marks); bankData.marks = null; if (n) infoNote = `${n} baris bertanda dari file ini dikenali.`; }
+  if (needAdopt) { needAdopt = false; const lost = adopt(); if (lost) infoNote = [infoNote, `${lost} tanda rekon di rentang tanggal ini tidak ketemu barisnya di file. Periksa baris yang masih BELUM.`].filter(Boolean).join(' '); }
   dropUndone();
   const tanda = readTanda(), fresh = []; let nDone = 0;
   bankData.recs.forEach(b => {
@@ -910,7 +960,7 @@ function render(){
   let body = '';
   if (a.error) body = `<div class="note bad">${esc(a.error)}</div>`;
   else {
-    const accDigits = (a.acct.match(/\d{6,}/) || [''])[0];
+    const accDigits = nz(acctDigits(a.acct));
     const checks = [
       ['Rekening di Accurate', a.acct ? esc(a.acct) : '<span class="warn">tidak terbaca</span>'],
       ['Periode di Accurate', `${esc(a.dateFrom)} s/d ${esc(a.dateTo)}`],
@@ -1031,21 +1081,25 @@ function chooseFiles(multi, fn){
   inp.click();
 }
 async function readRows(f){
-  if (/\.(csv|txt)$/i.test(f.name)) return parseCSV(await f.text());
+  if (/\.(csv|txt)$/i.test(f.name)) return {rows:parseCSV(await f.text()), hint:''};
   if (!window.XLSX) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
     // Dikunci ke isi file yang sudah diperiksa: kalau file di CDN berubah, browser menolak menjalankannya.
     s.integrity = 'sha512-r22gChDnGvBylk90+2e/ycr3RVrDi8DIOkIGNhJlKfuyQM4tIRAI062MaV8sfjQKYVGjOBaZBOA87z+IhZE9DA=='; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => no(new Error('Pembaca Excel tidak bisa dimuat di halaman ini. Simpan file sebagai CSV lalu coba lagi.')); document.head.appendChild(s); });
   const wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true});
-  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:'', blankrows:true});
+  // Sebagian unduhan (mis. mutasi bulanan KlikBCA) hanya menulis no. rekening di nama sheet atau nama file.
+  const rk = wb.Sheets.Ringkasan, txt = wb.SheetNames.concat(rk && rk.B2 ? String(rk.B2.v) : []);
+  const no = txt.flatMap(s => s.match(/\d{8,16}/g) || []).find(x => !/^20\d{6}$/.test(x)) || '';
+  return {rows:XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:'', blankrows:true}), hint:no};
 }
 async function readMutasi(f){
-  const {rows, marks} = splitMarks(await readRows(f));
+  const raw = await readRows(f), {rows, marks} = splitMarks(raw.rows);
   const a = readAccurate(), y = a.dateTo ? +a.dateTo.slice(6) : new Date().getFullYear();
   const pb = parseBank(rows, y);
   if (/no\.? ?bukti|nama perkiraan|kode #|tipe transaksi|no\.? ?sumber/i.test(pb.header))
     throw new Error('File ini adalah laporan dari Accurate (Histori Buku Besar), bukan mutasi bank. Sisi Accurate sudah dibaca langsung dari layar. Pilih file mutasi yang diunduh dari KlikBCA Bisnis / BNIDirect.');
   if (!pb.recs.length) throw new Error('Tidak ada transaksi terbaca. Judul kolom yang terbaca: ' + pb.header);
-  if (!pb.acctNo) { const m = f.name.match(/\d{8,16}/); if (m) pb.acctNo = m[0]; }
+  if (!pb.acctNo) pb.acctNo = raw.hint || (f.name.match(/\d{8,16}/) || [''])[0];
+  pb.acctNo = nz(pb.acctNo);
   signBank(pb.recs);
   return {...pb, rows, marks, name:f.name, sigSet:new Set(pb.recs.map(b => b.sig))};
 }
@@ -1055,24 +1109,25 @@ function pickFile(){
     try {
       const d = await readMutasi(f);
       clearTimeout(saveTimer); await saving;
-      bankData = d; saveHandle = null; savedAt = savedName = saveErr = infoNote = ''; dirty = 0;
+      bankData = d; needAdopt = true; saveHandle = null; savedAt = savedName = saveErr = infoNote = ''; dirty = 0;
       run();
     } catch (e) { alert('Asisten Rekon: ' + e.message); }
   });
 }
 // Rekon bulanan: mutasi sebulan penuh + tanda dari file-file mingguan yang sudah dikerjakan.
 async function takeMarks(files){
-  const out = []; let total = 0;
+  const out = [], peta = () => JSON.stringify(statusList().map(x => [x.st, x.no])), hit = () => statusList().filter(x => x.st === 'done' || x.st === 'part' || x.st === 'cek').length, p0 = peta(), n0 = hit();
   for (const f of files) {
     try {
-      const d = await readMutasi(f), mine = acctDigits(acc && acc.acct);
+      const d = await readMutasi(f), mine = nz(acctDigits(acc && acc.acct));
       if (!d.marks) { out.push(`${f.name}: tidak ada kolom REKON di file ini (bukan file bertanda).`); continue; }
       if (d.acctNo && mine && d.acctNo !== mine) { out.push(`${f.name}: rekening ${d.acctNo}, berbeda dengan Accurate (${mine}). Dilewati.`); continue; }
-      const n = harvest(d.recs, d.marks); total += n; out.push(`${f.name}: ${n} tanda baru diambil.`);
+      const k = d.recs.filter(b => d.marks[b.row] && markFromFile(d.marks[b.row], b.amt)).length; harvest(d.recs, d.marks); out.push(`${f.name}: ${k} baris bertanda dibaca.`);
     } catch (e) { out.push(`${f.name}: ${e.message}`); }
   }
-  if (total) dirty++;
-  infoNote = ''; run(); alert('Asisten Rekon\n\n' + out.join('\n'));
+  infoNote = ''; needAdopt = true; run();
+  if (peta() !== p0) { dirty++; autosave(); render(); }
+  alert('Asisten Rekon\n\n' + out.join('\n') + `\n\nBaris bertanda di ${bankData.name}: ${n0} → ${hit()}.` + (infoNote ? '\n' + infoNote : ''));
 }
 // Kertas kerja untuk arsip/atasan/auditor: semua pasangan, pos rekonsiliasi, ringkasan saldo, dan
 // riwayat centang lewat asisten untuk rekening ini. Dibuat di browser, langsung diunduh.

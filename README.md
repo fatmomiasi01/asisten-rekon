@@ -28,7 +28,7 @@ Sejak 16 Desember 2026 repository ini menggantikan `asisten-rekon` di akun lama.
 
 - Setiap centang (lewat asisten, atau diklik sendiri di Accurate selama panel terbuka) dicatat ke baris mutasinya: status, no. bukti, tanggal, catatan. Batal di dialog Accurate = tidak dicatat.
 - Catatan tersimpan di browser (per rekening, ±5 bulan) dan di file `… - REKON.xlsx`. File asli dari bank tidak diubah. Kolom tersembunyi `REKON: Data` dipakai untuk membaca ulang tanda di laptop lain.
-- Baris dikenali dari tanggal + nominal + keterangan, jadi tanda file mingguan bisa dipindahkan ke mutasi sebulan penuh lewat **Ambil tanda dari file lama**. Mengambil file yang sama dua kali tidak menggandakan tanda.
+- Baris dikenali dari tanggal + nominal + keterangan. Bila keterangannya tidak persis sama, tanda dipindahkan ke baris dengan nominal dan tanggal sama yang keterangannya mirip; bila ada dua calon yang sama kuat, tidak ditebak dan panel memberi tahu. Jadi tanda file mingguan bisa dipindahkan ke mutasi sebulan penuh lewat **Ambil tanda dari file lama**. Mengambil file yang sama dua kali tidak menggandakan tanda.
 - Baris yang sudah direkon penuh tidak dicocokkan lagi. Transfer gabungan yang baru sebagian dicentang dicocokkan dengan sisa nominalnya, dan hasilnya selalu kuning.
 - Kartu yang bertanda tapi muncul lagi di daftar belum cocok = centangnya dibatalkan; tandanya dicabut otomatis.
 - Penyimpanan otomatis memakai fitur simpan-file Chrome/Edge. Di browser lain, file diunduh setiap kali tombol Simpan diklik.
@@ -44,8 +44,9 @@ Sejak 16 Desember 2026 repository ini menggantikan `asisten-rekon` di akun lama.
 
 | Versi | Isi |
 |---|---|
-| 1.4.0 (resmi) | Tanda rekon per baris di file Excel (simpan otomatis di Chrome/Edge), ambil tanda dari file lama, centang manual di Accurate ikut tercatat, tanda "Sudah direkon" / "Sudah diperiksa". Catatan versi 1.2.x dibawa otomatis. |
-| 1.4.0-beta | Sama dengan 1.4.0 + "Centang semua hijau". |
+| 1.4.1 (resmi) | Mutasi bulanan KlikBCA (Excel, kolom Mutasi/Jenis Transaksi) terbaca penuh termasuk saldonya; tanda mingguan tetap terbawa walau bank menulis keterangan sedikit berbeda (mis. "BIF TRANSFER KE" vs "TRANSFER KE"). |
+| 1.4.0 (arsip) | Tanda rekon per baris di file Excel (simpan otomatis di Chrome/Edge), ambil tanda dari file lama, centang manual di Accurate ikut tercatat, tanda "Sudah direkon" / "Sudah diperiksa". Catatan versi 1.2.x dibawa otomatis. |
+| 1.4.1-beta | Sama dengan 1.4.1 + "Centang semua hijau". |
 | 1.2.3 (arsip) | Centang satu per satu, Muat semua kartu, cek rentang tanggal, kertas kerja CSV, berita transfer sebagai syarat hijau, deteksi pembatalan, setoran EDC/QRIS, sisa transfer massal dihitung. |
 
 - Kata yang muncul di banyak transaksi bulan itu (mis. *Korset, Roro, Maternity, KOL*) tidak dihitung sebagai bukti kecocokan.
