@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Asisten Rekon Bank</title>
+<style>
+:root{--bg:#f2f4f2;--card:#fff;--ink:#17201c;--muted:#5a6761;--line:#d9e0dc;--accent:#1d5c4f;--ok:#1f9d55;--warn:#c98400;--bad:#d64541}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:32px 20px 60px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0 0 8px}
+.sub{color:var(--muted);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
+ol,ul{margin:6px 0 0;padding-left:22px;display:flex;flex-direction:column;gap:8px}
+.bm{display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:24px;cursor:grab;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.drop{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:14px 0 6px}
+.muted{color:var(--muted);font-size:13px}
+kbd{background:#eef1ef;border:1px solid var(--line);border-radius:4px;padding:1px 6px;font:12px ui-monospace,Menlo,monospace}
+.tag{display:inline-block;color:#fff;font-weight:700;font-size:12px;padding:1px 9px;border-radius:10px;white-space:nowrap}
+td:first-child{white-space:nowrap;width:1%}
+.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:14px}td{border-top:1px solid var(--line);padding:8px 6px;vertical-align:top}
+.tbl{overflow-x:auto}
+.alert{background:#fff4e0;border-color:#f0d7a6}
+</style></head><body><div class="wrap">
+<h1>Asisten Rekon Bank</h1>
+<p class="sub">Untuk tim accounting. Asisten muncul di halaman Kas &amp; Bank &gt; Rekonsiliasi Bank Accurate, mencocokkan mutasi bank dengan jurnal, mencentang "Ada di Rekening Koran" untuk pasangan yang pasti setelah Anda setujui, dan menandai baris mutasi yang sudah direkon di file Excel.</p>
+
+<div class="card"><h2>1. Pasang (sekali per laptop)</h2>
+<ol>
+<li><b>Sudah pernah memasang sebelum 16 Desember 2026?</b> Hapus dulu bookmark lama (klik kanan &gt; Hapus): alamatnya sudah pindah dan bookmark lama tetap memuat versi lama.</li>
+<li>Tampilkan bookmark bar: <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> (Windows: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>).</li>
+<li>Seret tombol di bawah ke bookmark bar. Bookmark ini selalu memuat versi terbaru, tidak perlu dipasang ulang.</li>
+</ol>
+<div class="drop"><a class="bm" href="javascript:(function(){if(window.__AR_ON__){var b=document.getElementById('ar-launch');if(b)b.click();return;}var s=document.createElement('script');s.src='https://fatmomiasi01.github.io/asisten-rekon/asisten-rekon.js?t='+Date.now();s.onerror=function(){alert('Asisten Rekon gagal dimuat. Cek koneksi internet, lalu coba lagi.');};document.head.appendChild(s);})();void 0" onclick="alert('Jangan diklik di sini. Seret (drag) tombol ini ke bookmark bar, lalu klik bookmark-nya saat berada di halaman Rekonsiliasi Bank Accurate.');return false;">Asisten Rekon</a>
+<span class="muted">← tahan, lalu seret ke bookmark bar</span></div></div>
+
+<div class="card"><h2>2. Rekon mingguan (per rekening)</h2>
+<ol>
+<li>Lihat <b>catatan bersama</b>: rekening ini terakhir direkon s.d. tanggal berapa. <b>Unduh mutasi</b> dari internet banking (KlikBCA Bisnis / BNIDirect) dalam CSV atau Excel, mulai hari setelah tanggal itu.</li>
+<li>Buka Accurate &gt; Kas &amp; Bank &gt; <b>Rekonsiliasi Bank</b>. Pilih rekening. Tanggal awal: <b>mundur</b> (mis. 1 Januari) agar jurnal lama yang belum cair ikut tampil. Tanggal akhir: <b>sama dengan tanggal terakhir di file mutasi</b>. Klik refresh biru.</li>
+<li>Kalau ada versi baru, <b>refresh tab Accurate</b> (<kbd>Cmd</kbd> + <kbd>R</kbd>) dulu. Lalu klik bookmark <b>Asisten Rekon</b>. Nomor versi tertulis di judul panel.</li>
+<li>Kalau panel menulis "x dari y kartu", klik <b>Muat semua kartu</b>.</li>
+<li>Klik <b>Pilih file mutasi bank</b>: file yang baru diunduh dari bank, atau file bertanda (<b>… - REKON.xlsx</b>) kalau melanjutkan pekerjaan. Pastikan baris "No. rekening di file" bertanda <b>✓ sama</b> dan tidak ada peringatan kuning di atas daftar.</li>
+<li>Isi <b>Rekon mingguan terakhir s.d.</b> dengan tanggal terakhir yang sudah direkon sebelumnya (hanya perlu kalau file mencakup hari yang sudah direkon).</li>
+<li>Klik <b>Simpan file bertanda (Excel)</b> dan simpan di folder bersama. Di Chrome/Edge cukup sekali: setiap centang baru ikut tersimpan sendiri selama panel terbuka. Kalau panel menulis "belum tersimpan", klik Simpan lagi. File asli dari bank tidak berubah.</li>
+<li>Kerjakan sesuai warna:
+  <div class="tbl"><table>
+  <tr><td><span class="tag g">✓ PASTI</span></td><td>Nominal, tanggal, dan berita transfer cocok. Klik <b>Centang di Accurate</b> di panel, klik sekali lagi untuk yakin. Klik pertama di sesi ini memunculkan konfirmasi Accurate: pilih Ya/OK.</td></tr>
+  <tr><td><span class="tag y">? CEK</span></td><td>Ada keraguan (nominal kembar, berita berbeda, transfer gabungan, setoran EDC/QRIS gabungan, bagian dari payroll/BPJS). Bandingkan berita transfer di panel dengan keterangan jurnal. Kalau benar, klik <b>Ada di Rekening Koran</b> sendiri di Accurate; baris mutasinya ikut ditandai.<br><small>Untuk <b>transfer massal</b> (payroll, BPJS): kalau panel menulis "sisa … belum terlihat jurnalnya", cari jurnal sisanya. Bisa jadi tercatat di rekening bank lain atau belum dijurnal.</small></td></tr>
+  <tr><td><span class="tag r">✕ BELUM DI BANK</span></td><td>Jurnal belum ada di mutasi. Biarkan (cek/transfer belum cair). Kalau sudah lama, telusuri.</td></tr>
+  <tr><td><b>Hanya di bank</b></td><td>Ada di mutasi tapi belum dijurnal (biaya admin, bunga, transfer masuk). Buat jurnalnya di Accurate sesuai usulan, lalu klik <b>Baca ulang Accurate</b>. Kalau jurnalnya ternyata sudah dicentang sebelumnya, klik <b>Sudah direkon</b>. Kalau baru ditelusuri, klik <b>Sudah diperiksa</b> dan tulis catatannya.</td></tr>
+  </table></div></li>
+<li>Cek bagian <b>Rekonsiliasi</b> di panel: selisih harus 0 atau bisa dijelaskan. Kalau tidak bisa dijelaskan, unduh kertas kerja dan laporkan ke accounting lead.</li>
+<li>Klik <b>Unduh kertas kerja (CSV)</b> untuk arsip, majukan tanggal <b>Rekon mingguan terakhir</b> ke tanggal akhir file, lalu <b>catat tanggal itu di catatan bersama</b> supaya rekan yang lain tahu.</li>
+</ol></div>
+
+<div class="card"><h2>3. Rekon bulanan (tanpa kerja dua kali)</h2>
+<ol>
+<li>Unduh mutasi <b>sebulan penuh</b> dari bank, pilih di asisten seperti biasa.</li>
+<li>Klik <b>Ambil tanda dari file lama</b>, lalu pilih semua file mingguan <b>… - REKON.xlsx</b> bulan itu (boleh beberapa sekaligus). Baris yang sudah direkon langsung bertanda dan tidak dicocokkan lagi.</li>
+<li>Kerjakan sisanya saja, lalu <b>Simpan file bertanda</b>. Di Excel, saring kolom <b>REKON: Status</b>:
+  <div class="tbl"><table>
+  <tr><td><span class="tag g">SUDAH DIREKON</span></td><td>Jurnalnya sudah dicentang di Accurate. No. bukti dan tanggal centangnya tertulis di sebelahnya.</td></tr>
+  <tr><td><span class="tag y">SEBAGIAN</span></td><td>Transfer gabungan atau massal yang jurnalnya baru dicentang sebagian. Sisanya tertulis di kolom Catatan.</td></tr>
+  <tr><td><span class="tag" style="background:#1f5fb0">SUDAH DIPERIKSA</span></td><td>Sudah ditelusuri orang, tapi belum dicentang di Accurate.</td></tr>
+  <tr><td><span class="tag r">BELUM</span></td><td>Masih harus dikerjakan. Saran pasangannya ada di kolom Catatan.</td></tr>
+  <tr><td><span class="tag" style="background:#5a6761">SEBELUM TGL REKON</span></td><td>Dianggap sudah direkon karena tanggalnya sebelum "Rekon mingguan terakhir", <b>tanpa bukti no. jurnal</b>. Cek bila ragu.</td></tr>
+  </table></div></li>
+</ol></div>
+
+<div class="card"><h2>Salah centang?</h2>
+<p>Buka Kas &amp; Bank &gt; <b>Histori Bank</b>, pilih rekeningnya, cari no. bukti jurnal itu, klik tanda ✓ di kolom <b>#</b>. Saat kembali ke Rekonsiliasi Bank, asisten mendeteksi pembatalannya sendiri dan mencabut tandanya dari baris mutasi. Simpan lagi file bertandanya.</p></div>
+
+<div class="card alert"><h2>Aturan penting</h2>
+<ul>
+<li><b>Satu rekening diselesaikan dalam satu sesi oleh satu orang.</b> Jangan dua orang membuka rekening yang sama bersamaan. Ingatan asisten hanya tersimpan di laptop yang dipakai; yang membawanya ke laptop rekan adalah <b>file bertanda (… - REKON.xlsx)</b> di folder bersama.</li>
+<li><b>Setelah selesai, catat di catatan bersama</b> (mis. Google Sheet "Status Rekon"): rekening, <b>rekon s.d. tanggal</b>, nama. Siapa pun yang merekon rekening itu berikutnya mengunduh mutasi <b>mulai hari setelah tanggal itu</b>, dan mengisi tanggal yang sama di kolom "Rekon mingguan terakhir s.d." di panel.</li>
+<li><b>Jangan memetakan rekening ke SmartLink e-Banking.</b> Kalau dipetakan, tombol "Ada di Rekening Koran" di Accurate berubah dan asisten tidak bisa membantu.</li>
+<li><b>Mencentang langsung di Accurate boleh, asal panel asisten terbuka dan file mutasinya sudah dipilih.</b> Kalau tidak, baris mutasinya tidak ikut bertanda dan terbaca "hanya di bank"; tandai dengan tombol <b>Sudah direkon</b>.</li>
+<li><b>Jangan mengubah judul kolom REKON</b> atau mengunggah file bertanda ke tempat umum: isinya mutasi rekening perusahaan.</li><li>Kalau asisten <b>berhenti</b> dengan pesan merah, jangan dipaksa. Periksa kartunya, klik <b>Baca ulang Accurate</b>, atau laporkan ke penanggung jawab asisten dengan tombol <b>Salin hasil</b>.</li>
+<li>Asisten hanya membaca layar dan file mutasi di laptop ini, menyimpan file bertanda di tempat yang Anda pilih, dan hanya menekan "Ada di Rekening Koran" yang Anda setujui. Tidak ada data yang dikirim ke mana pun.</li>
+</ul></div>
+</div></body></html>
