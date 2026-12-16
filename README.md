@@ -33,6 +33,13 @@ Sejak 16 Desember 2026 repository ini menggantikan `asisten-rekon` di akun lama.
 - Kartu yang bertanda tapi muncul lagi di daftar belum cocok = centangnya dibatalkan; tandanya dicabut otomatis.
 - Penyimpanan otomatis memakai fitur simpan-file Chrome/Edge. Di browser lain, file diunduh setiap kali tombol Simpan diklik.
 
+## Membaca Histori Bank
+
+- Dibaca dari memori tabel Histori Bank (SlickGrid, kolom `reconciled`) di tab Accurate yang sama. Tidak ada yang diklik atau diubah di sana.
+- Ditolak bila rekeningnya berbeda, tabelnya belum lengkap (saldo awal + mutasi ≠ saldo akhir), atau kurang dari separuh jurnal ✓ ketemu di file mutasi.
+- Accurate tidak mencatat baris mutasi mana pasangan sebuah jurnal. Langsung **SUDAH DIREKON** hanya bila pasangannya tunggal, namanya cocok, atau seluruh kelompok nominal kembar sudah ✓ dan jumlahnya sama dengan mutasinya. Selain itu **PERLU DICEK**, diputuskan orang.
+- Kartu yang masih tampil di Rekonsiliasi Bank selalu dianggap belum direkon, walau Histori Bank yang terbuka belum di-refresh.
+
 ## Aturan pencocokan
 
 - **Hijau (pasti)**: nominal sama persis, tanggal ±3 hari, tidak ada kandidat lain, **dan** berita transfer menyebut nama/kata khas yang sama dengan keterangan jurnal (atau mutasi tanpa berita, mis. pembayaran VA). Nominal kembar boleh hijau bila hanya satu pasangan yang namanya cocok. Transfer BI-FAST + biaya 2.500 ke penerima yang sama dihitung sebagai satu.
@@ -44,9 +51,10 @@ Sejak 16 Desember 2026 repository ini menggantikan `asisten-rekon` di akun lama.
 
 | Versi | Isi |
 |---|---|
-| 1.4.1 (resmi) | Mutasi bulanan KlikBCA (Excel, kolom Mutasi/Jenis Transaksi) terbaca penuh termasuk saldonya; tanda mingguan tetap terbawa walau bank menulis keterangan sedikit berbeda (mis. "BIF TRANSFER KE" vs "TRANSFER KE"). |
+| 1.5.0 (resmi) | **Baca yang sudah direkon dari Histori Bank**: status ✓ semua jurnal sebulan dibaca langsung dari Accurate, jadi rekon bulanan tidak perlu mengolah file mingguan. Pasangan yang tidak pasti diberi status PERLU DICEK. |
+| 1.4.1 (arsip) | Mutasi bulanan KlikBCA (Excel, kolom Mutasi/Jenis Transaksi) terbaca penuh termasuk saldonya; tanda mingguan tetap terbawa walau bank menulis keterangan sedikit berbeda (mis. "BIF TRANSFER KE" vs "TRANSFER KE"). |
 | 1.4.0 (arsip) | Tanda rekon per baris di file Excel (simpan otomatis di Chrome/Edge), ambil tanda dari file lama, centang manual di Accurate ikut tercatat, tanda "Sudah direkon" / "Sudah diperiksa". Catatan versi 1.2.x dibawa otomatis. |
-| 1.4.1-beta | Sama dengan 1.4.1 + "Centang semua hijau". |
+| 1.5.0-beta | Sama dengan 1.5.0 + "Centang semua hijau". |
 | 1.2.3 (arsip) | Centang satu per satu, Muat semua kartu, cek rentang tanggal, kertas kerja CSV, berita transfer sebagai syarat hijau, deteksi pembatalan, setoran EDC/QRIS, sisa transfer massal dihitung. |
 
 - Kata yang muncul di banyak transaksi bulan itu (mis. *Korset, Roro, Maternity, KOL*) tidak dihitung sebagai bukti kecocokan.
@@ -70,6 +78,6 @@ Kode di repository ini berjalan di sesi Accurate setiap anggota tim. Siapa pun y
 ## Bila Accurate mengubah tampilan
 
 Asisten mengenali halaman dari class `bank-reconcile-content`, kartu `panelreconcilenotmatche`, dan tombol
-`button[name="btnAddStatement"]`. Bila Accurate mengubah ini, asisten tidak menemukan kartu atau tombol
+`button[name="btnAddStatement"]`; Histori Bank dari class `bank-book-content` dan tabel `bank-book-grid-list`. Bila Accurate mengubah ini, asisten tidak menemukan kartu atau tombol
 dan tidak mengklik apa pun. Perbaikannya: jalankan skrip pembaca struktur halaman di Console (lihat
 riwayat pengembangan), lalu sesuaikan fungsi `readAccurate()`.

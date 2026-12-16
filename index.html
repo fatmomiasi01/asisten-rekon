@@ -55,17 +55,21 @@ table{border-collapse:collapse;width:100%;font-size:14px}td{border-top:1px solid
 
 <div class="card"><h2>3. Rekon bulanan (tanpa kerja dua kali)</h2>
 <ol>
-<li>Unduh mutasi <b>sebulan penuh</b> dari bank, pilih di asisten seperti biasa.</li>
-<li>Klik <b>Ambil tanda dari file lama</b>, lalu pilih semua file mingguan <b>… - REKON.xlsx</b> bulan itu (boleh beberapa sekaligus). Baris yang sudah direkon langsung bertanda dan tidak dicocokkan lagi. Format unduhan mingguan dan bulanan boleh berbeda (CSV atau Excel). Kalau panel menulis ada tanda yang "tidak ketemu barisnya", periksa baris yang masih BELUM.</li>
+<li>Di Accurate, buka <b>Kas &amp; Bank &gt; Histori Bank</b>. Pilih rekeningnya, isi tanggal <b>sebulan penuh</b>, lalu klik tombol refresh. <b>Jangan klik tanda ✓ di sana</b>, karena itu membatalkan rekonnya.</li>
+<li>Buka <b>Rekonsiliasi Bank</b> di tab Accurate yang sama, pilih rekening yang sama, buka Asisten Rekon, lalu pilih file mutasi <b>sebulan penuh</b> dari bank.</li>
+<li>Klik <b>Baca yang sudah direkon dari Histori Bank</b>. Mutasi yang jurnalnya sudah ✓ langsung bertanda, siapa pun dan di laptop mana pun rekonnya dulu dikerjakan. File mingguan tidak perlu diolah lagi.</li>
+<li>Periksa bagian <b>Kemungkinan sudah direkon</b> (biasanya gaji, BPJS, dan nominal kembar). Kalau pasangannya benar, klik <b>Benar, sudah direkon</b>.</li>
 <li>Kerjakan sisanya saja, lalu <b>Simpan file bertanda</b>. Di Excel, saring kolom <b>REKON: Status</b>:
   <div class="tbl"><table>
   <tr><td><span class="tag g">SUDAH DIREKON</span></td><td>Jurnalnya sudah dicentang di Accurate. No. bukti dan tanggal centangnya tertulis di sebelahnya.</td></tr>
   <tr><td><span class="tag y">SEBAGIAN</span></td><td>Transfer gabungan atau massal yang jurnalnya baru dicentang sebagian. Sisanya tertulis di kolom Catatan.</td></tr>
   <tr><td><span class="tag" style="background:#1f5fb0">SUDAH DIPERIKSA</span></td><td>Sudah ditelusuri orang, tapi belum dicentang di Accurate.</td></tr>
+  <tr><td><span class="tag" style="background:#8a6d00">PERLU DICEK</span></td><td>Kemungkinan sudah direkon: jurnalnya ✓ di Histori Bank, tapi pasangannya perlu dipastikan orang.</td></tr>
   <tr><td><span class="tag r">BELUM</span></td><td>Masih harus dikerjakan. Saran pasangannya ada di kolom Catatan.</td></tr>
   <tr><td><span class="tag" style="background:#5a6761">SEBELUM TGL REKON</span></td><td>Dianggap sudah direkon karena tanggalnya sebelum "Rekon mingguan terakhir", <b>tanpa bukti no. jurnal</b>. Cek bila ragu.</td></tr>
   </table></div></li>
-</ol></div>
+</ol>
+<p>Cadangan: kalau Histori Bank tidak bisa dipakai, klik <b>Ambil tanda dari file lama</b> dan pilih semua file mingguan <b>… - REKON.xlsx</b> bulan itu.</p></div>
 
 <div class="card"><h2>Salah centang?</h2>
 <p>Buka Kas &amp; Bank &gt; <b>Histori Bank</b>, pilih rekeningnya, cari no. bukti jurnal itu, klik tanda ✓ di kolom <b>#</b>. Saat kembali ke Rekonsiliasi Bank, asisten mendeteksi pembatalannya sendiri dan mencabut tandanya dari baris mutasi. Simpan lagi file bertandanya.</p></div>

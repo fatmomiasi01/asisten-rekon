@@ -5,13 +5,14 @@
  * Yang dilakukan:   membaca kartu jurnal yang tampil dan file mutasi bank yang Anda pilih, mencocokkan,
  *                   mewarnai kartu (hijau = pasti, kuning = cek), menekan "Ada di Rekening Koran" untuk kartu
  *                   hijau SETELAH Anda menyetujui, dan menulis salinan mutasi yang barisnya sudah ditandai.
+ *                   Dari Histori Bank, asisten hanya MEMBACA jurnal mana yang sudah ✓ (tidak mengklik apa pun).
  * Yang TIDAK dilakukan: tidak menekan tombol Accurate lain, tidak mengubah file asli dari bank, dan tidak
  *                   mengirim data ke mana pun. Semua diproses di browser ini.
  */
 (() => {
 'use strict';
 if (window.__AR_ON__) { const b0 = document.getElementById('ar-launch'); if (b0) b0.click(); return; }
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 // Fase 3 ("Centang semua hijau") hanya aktif di versi beta sampai disetujui untuk tim.
 const BATCH = false;
 let ackAll = false;
@@ -550,7 +551,13 @@ function markFromFile(x, amt){
 }
 const markId = t => (t.refs || []).map(r => r.no + '@' + r.at).sort().join('+') || (t.man ? 'man' : 'cek');
 function mergeMark(cur, t, amt){
-  (t.refs || []).forEach(r => { if (!(cur.refs || []).some(q => q.no === r.no && (q.at === r.at || q.p === amt))) (cur.refs || (cur.refs = [])).push(r); });
+  // Satu jurnal hanya dihitung sekali, walau dicatat dari centang asisten (ada jamnya) dan dari Histori Bank (tanpa jam).
+  // Dua jurnal dengan no. bukti sama di satu transfer (mis. gaji) tetap dua-duanya.
+  const sisa = (cur.refs || []).slice();
+  (t.refs || []).forEach(r => {
+    const i = sisa.findIndex(q => q.no === r.no && (q.p === amt || ((q.a === r.a || q.a == null || r.a == null) && q.p === r.p && (q.at === r.at || !q.at || !r.at))));
+    if (i > -1) sisa.splice(i, 1); else (cur.refs || (cur.refs = [])).push(r);
+  });
   if (stateOf(cur, amt) !== 'done' && t.man) { cur.man = true; cur.note = t.note; cur.at = t.at; }
   if (t.cek && !cur.cek && !stateOf(cur, amt)) { cur.cek = true; cur.note = t.note; cur.at = t.at; }
 }
@@ -621,8 +628,166 @@ function harvest(recs, marks){
   return added;
 }
 
+/* ---------- membaca Histori Bank ----------
+   Menu Kas & Bank > Histori Bank memuat SEMUA jurnal sebuah rekening, dan kolom # (✓) menandai yang sudah
+   direkon. Asisten hanya membaca data tabel itu dari memori halaman; tidak ada yang diklik atau diubah di sana.
+   Accurate mencatat jurnal mana yang sudah direkon, bukan baris mutasi mana pasangannya, jadi pasangannya
+   tetap dicari di sini. Yang tidak pasti hanya diusulkan ("perlu dicek"), tidak langsung ditandai. */
+const histSnap = {};   // no. rekening -> hasil baca terakhir
+let histOn = null;     // hasil baca yang sedang dipakai untuk file mutasi yang terbuka
+function readHist(root){
+  const bad = error => ({error});
+  const jq = window.jQuery, el = root.querySelector('[id^="bank-book-grid-list"]'), grid = jq && el && jq(el).data('sgrid');
+  if (!grid || typeof grid.getData !== 'function') return bad('Tabel Histori Bank belum terbaca.');
+  const d = grid.getData(), list = Array.isArray(d) ? d : [];
+  const chip = [...root.querySelectorAll('span, div, li, a, label')].filter(e => !e.children.length).map(e => (e.textContent || '').trim()).find(t => /\|\|\s*\d{6,}/.test(t) && t.length < 80) || '';
+  const first = list[0], c = v => Math.round(v * 100);
+  const raw = list.filter(x => x && x.transNumber && x.transDateView && typeof x.amount === 'number');
+  if (!chip || !raw.length || !first || first.transactionTypeName !== 'Saldo Awal') return bad('Histori Bank masih kosong atau belum selesai dimuat.');
+  const recs = raw.map((x, i) => ({id:'h' + i, side:'book', date:parseDate(x.transDateView, 2000, 'dmy'), amt:c(x.amount), ref:String(x.transNumber).trim(), desc:String(x.description || '').trim(), ok:x.reconciled === true}));
+  const open = c(first.balance), close = c(raw[raw.length - 1].balance);
+  // Saldo awal + semua mutasi harus sama dengan saldo baris terakhir; kalau tidak, tabelnya belum lengkap.
+  if (recs.some(r => r.date == null) || open + sum(recs) !== close) return bad('Isi Histori Bank belum lengkap (saldo awal + mutasi tidak sama dengan saldo akhir). Klik tombol refresh di Histori Bank, lalu coba lagi.');
+  const dates = [...root.querySelectorAll('input')].map(x => x.value).filter(v => /^\d{2}\/\d{2}\/\d{4}$/.test(v));
+  return {acct:chip, no:nz(acctDigits(chip)), recs, open, close, from:dates[0] || '', to:dates[1] || '', at:Date.now()};
+}
+function snapHist(onlyVisible){
+  let err = '';
+  document.querySelectorAll('.bank-book-content').forEach(r => {
+    if (onlyVisible && r.offsetParent === null) return;
+    let h; try { h = readHist(r); } catch (e) { h = {error:'Histori Bank tidak bisa dibaca: ' + e.message}; }
+    if (h.error) err = h.error; else if (h.no) histSnap[h.no] = h;
+  });
+  return err;
+}
+/* Mencocokkan mutasi dengan jurnal Histori Bank (ok = sudah ✓).
+   sure = baris yang pasti sudah direkon; maybe = perlu dicek orang; left = jurnal ✓ tanpa pasangan di file.
+   Dasarnya: jurnal ber-✓ pasti ada di bank. Jadi kalau di sekelompok nominal yang sama jumlah mutasi = jumlah
+   jurnal dan semuanya ✓, semua mutasi di kelompok itu sudah direkon, walau pasangan persisnya bisa tertukar. */
+function matchHist(bank, books){
+  const TOL = 3 * DAY, lo = Math.min(...bank.map(b => b.date)), hi = Math.max(...bank.map(b => b.date));
+  buildGeneric(bank, books);
+  const near = books.filter(k => k.date >= lo - TOL && k.date <= hi + TOL);
+  const isFee = new Set(), cand = [];
+  const bundles = feeBundles(bank); bundles.forEach(x => isFee.add(x.bundle[1].id));
+  bank.forEach(b => cand.push({b:[b], amt:b.amt, date:b.date, desc:b.desc, ref:b.ref, prt:b.prt}));
+  bundles.forEach(x => cand.push({b:x.bundle, amt:x.amt, date:x.date, desc:x.desc, ref:'', prt:x.bundle.some(b => b.prt)}));
+  const byAmt = new Map(); cand.forEach(c => { if (!byAmt.has(c.amt)) byAmt.set(c.amt, []); byAmt.get(c.amt).push(c); });
+  const edges = new Map();   // jurnal -> calon mutasi, terbaik dulu
+  near.forEach(k => edges.set(k, (byAmt.get(k.amt) || []).map(c => ({c, dd:Math.abs(c.date - k.date) / DAY, ns:nameScore(c, k)})).filter(e => e.dd <= 3)
+    .sort((x, y) => (y.ns * 2 - y.dd - (y.c.b.length > 1 ? 0.5 : 0)) - (x.ns * 2 - x.dd - (x.c.b.length > 1 ? 0.5 : 0)))));
+  // Pasangan terbanyak yang mungkin (jurnal bernama cocok didahulukan).
+  const owner = new Map(), pick = new Map();
+  const put = (k, e) => { pick.set(k, e); e.c.b.forEach(b => owner.set(b.id, k)); };
+  const drop = k => { const e = pick.get(k); if (e) { e.c.b.forEach(b => { if (owner.get(b.id) === k) owner.delete(b.id); }); pick.delete(k); } };
+  const assign = (k, seen) => {
+    for (const e of edges.get(k)) {
+      const key = e.c.b.map(b => b.id).join('+'); if (seen.has(key)) continue; seen.add(key);
+      const holders = [...new Set(e.c.b.map(b => owner.get(b.id)).filter(Boolean))];
+      if (!holders.length) { put(k, e); return true; }
+      if (holders.length > 1 || seen.size > 400) continue;
+      const h = holders[0], old = pick.get(h); drop(h); put(k, e);
+      if (assign(h, seen)) return true;
+      drop(k); put(h, old);
+    }
+    return false;
+  };
+  const order = near.filter(k => edges.get(k).length).sort((a, b) => (edges.get(b)[0].ns - edges.get(a)[0].ns) || (edges.get(a).length - edges.get(b).length) || (a.date - b.date));
+  order.forEach(k => assign(k, new Set()));
+  // Kelompok: mutasi dan jurnal yang nominal & tanggalnya bisa saling tertukar. Baris biaya BI-FAST tidak
+  // ikut menyambung kelompok, supaya satu biaya yang belum dijurnal tidak membuat semuanya meragukan.
+  const par = new Map(), find = x => { while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; }, uni = (a, b) => { [a, b].forEach(x => { if (!par.has(x)) par.set(x, x); }); par.set(find(a), find(b)); };
+  order.forEach(k => edges.get(k).forEach(e => uni(k, e.c.b[0].id)));
+  const grp = new Map(); for (const x of par.keys()) { const r = find(x); if (!grp.has(r)) grp.set(r, {b:[], k:[]}); typeof x === 'string' ? grp.get(r).b.push(x) : grp.get(r).k.push(x); }
+  const sure = [], maybe = [], usedK = new Set(), usedB = new Set();
+  const add = (list, b, k, why) => { list.push({b, k, why}); b.forEach(x => usedB.add(x.id)); k.forEach(x => usedK.add(x)); };
+  for (const g of grp.values()) {
+    const feeOnly = g.b.every(id => isFee.has(id));
+    const rowsLeft = g.b.filter(id => !owner.has(id)).length;
+    const closed = g.k.every(k => k.ok && pick.has(k)) && !rowsLeft;
+    for (const k of g.k) {
+      const e = pick.get(k); if (!e || !k.ok) continue;
+      const rival = g.k.some(q => q !== k && edges.get(q).some(x => x.ns && x.c.b[0].id === e.c.b[0].id)) || edges.get(k).some(x => x !== e && x.ns && x.c.b[0].id !== e.c.b[0].id);
+      // Di tepi rentang file, pasangan aslinya bisa saja di luar file.
+      const solo = g.k.length === 1 && g.b.length === 1;
+      const edge = (e.dd > 0 || !solo) && !e.ns && (k.date - TOL < lo || k.date + TOL > hi);
+      const far = solo && e.dd > 1 && !e.ns && informative(e.c.b[0]);
+      if (e.c.prt) add(maybe, e.c.b, [k], 'Sisa dari transfer gabungan');
+      else if (closed && !edge && !far) add(sure, e.c.b, [k], solo ? '' : 'kembar');
+      else if (e.ns && !rival) add(sure, e.c.b, [k], '');
+      else add(maybe, e.c.b, [k], closed ? (edge ? 'Dekat batas tanggal file: pasangannya bisa saja di luar file' : `Nominal sama, beda ${e.dd} hari, berita berbeda`) : 'Nominal kembar: tidak semuanya sudah dijurnal atau ✓, pastikan pasangannya');
+    }
+  }
+  // Sisa: 1 mutasi = beberapa jurnal, atau 1 jurnal = beberapa mutasi. Selalu perlu dicek orang.
+  const same = (a, b) => Math.sign(a.amt) === Math.sign(b.amt) && Math.abs(a.amt) < Math.abs(b.amt);
+  const freeK = () => books.filter(k => k.ok && !usedK.has(k) && k.date >= lo - 31 * DAY && k.date <= hi + 31 * DAY), freeB = () => bank.filter(b => !usedB.has(b.id));
+  const combo = (x, pool, named) => { const p = pool.filter(y => same(y, x)), w = d => p.filter(y => Math.abs(y.date - x.date) <= d * DAY), nm = p.filter(y => named(y));
+    for (const [list, n] of [[nm.filter(y => Math.abs(y.date - x.date) <= TOL), 16], [w(0), 5], [w(3), 4], [nm, 8], [w(31), 4]]) { if (list.length < 2) continue; const f = subset(list, x.amt, n, 60000); if (f) return f; } return null; };
+  freeB().sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt)).forEach(b => { const f = combo(b, freeK(), k => nameScore(b, k) > 0); if (f) add(maybe, [b], f, `1 transfer = ${f.length} jurnal yang semuanya sudah ✓`); });
+  freeK().sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt)).forEach(k => { if (usedK.has(k)) return; const f = combo(k, freeB(), b => nameScore(b, k) > 0); if (f) add(maybe, f, [k], `1 jurnal = ${f.length} transfer`); });
+  // Nominal sama, tanggal lebih jauh.
+  freeK().forEach(k => { const c = freeB().filter(b => b.amt === k.amt && Math.abs(b.date - k.date) <= 14 * DAY && (nameScore(b, k) || !informative(b))).sort((x, y) => Math.abs(x.date - k.date) - Math.abs(y.date - k.date))[0]; if (c) add(maybe, [c], [k], `Nominal sama, beda ${Math.round(Math.abs(c.date - k.date) / DAY)} hari`); });
+  return {sure, maybe, left:books.filter(k => k.ok && !usedK.has(k) && k.date >= lo - DAY && k.date <= hi + DAY)};
+}
+// Jurnal ✓ yang sudah tercatat di tanda (dari centang asisten atau file mingguan) tidak dipakai dua kali.
+function applyHist(){
+  const m = readTanda(), used = new Map(), shown = new Map(), key = (no, a) => `${no}|${a}`;
+  for (const s in m) (m[s].refs || []).forEach(r => { if (r.a) used.set(key(r.no, r.a), (used.get(key(r.no, r.a)) || 0) + r.p / r.a); });
+  // Kartu yang masih tampil di layar Rekonsiliasi Bank = belum direkon (mis. ✓-nya baru dibatalkan).
+  const un = histOn.recs.filter(k => !k.ok); un.forEach(k => shown.set(keyOf(k), (shown.get(keyOf(k)) || 0) - 1));
+  acc.recs.forEach(k => shown.set(keyOf(k), (shown.get(keyOf(k)) || 0) + 1));
+  const books = [];
+  histOn.recs.forEach(k => {
+    if (!k.ok) { books.push({...k}); return; }
+    const u = used.get(key(k.ref, k.amt)) || 0; if (u > 0.5) { used.set(key(k.ref, k.amt), u - 1); return; }
+    const s = shown.get(keyOf(k)) || 0; if (s > 0) { shown.set(keyOf(k), s - 1); books.push({...k, ok:false}); return; }
+    books.push({...k});
+  });
+  const bank = [];
+  bankData.recs.forEach(b => {
+    const t = m[b.sig], st = stateOf(t, b.amt);
+    // Baris yang ditandai manual tanpa no. bukti tetap ikut, supaya jurnalnya tidak menempel ke baris kembar lain.
+    if (st === 'part') bank.push({...b, amt:b.amt - matched(t), prt:true});
+    else if (st !== 'done' || !(t.refs || []).length) bank.push({...b, man: st === 'done'});
+  });
+  const out = {added:0, sure:0, maybe:[], left:[], total:histOn.recs.filter(k => k.ok).length};
+  if (!bank.length) return out;
+  const r = matchHist(bank, books), lo = Math.min(...bankData.recs.map(b => b.date)), hi = Math.max(...bankData.recs.map(b => b.date));
+  const inR = books.filter(k => k.ok && k.date >= lo && k.date <= hi).length, hit = r.sure.concat(r.maybe).reduce((s, g) => s + g.k.length, 0);
+  // Hampir semua jurnal ✓ tidak ada di file: besar kemungkinan rekening/tanggalnya keliru. Jangan menandai apa pun.
+  if (inR >= 8 && hit < inR * 0.5) { out.error = `Hanya ${hit} dari ${inR} jurnal ✓ di Histori Bank yang ketemu di file mutasi ini. Pastikan rekening dan tanggal di Histori Bank benar, klik tombol refresh di sana, lalu baca lagi.`; return out; }
+  r.sure.forEach(g => { if (g.b.some(b => b.man)) return; histTick(m, g, g.why); out.added += g.b.length; });
+  if (out.added) { writeTanda(m); dirty++; }
+  out.maybe = r.maybe.filter(g => !g.b.some(b => b.man)); out.left = r.left;
+  return out;
+}
+// Tanggal centang tidak tercatat di Histori Bank, jadi "at" dikosongkan.
+function histTick(m, g, why){
+  const un = histOn ? histOn.recs.filter(k => !k.ok) : [], one = g.k.length === 1;
+  g.b.forEach(b => g.k.forEach(k => { const t = m[b.sig] || (m[b.sig] = {});
+    (t.refs || (t.refs = [])).push({no:k.ref, d:k.date, a:k.amt, p: one ? b.amt : k.amt, at:'', via: why === 'kembar' ? 'histori2' : 'histori', n:countKey(un, keyOf(k))}); }));
+}
+function confirmHist(list){ const m = readTanda(); list.forEach(g => histTick(m, g, '')); writeTanda(m); dirty++; run(); }
+function useHist(){
+  const err = snapHist(false), no = nz(acctDigits(acc && acc.acct)), h = histSnap[no];
+  if (err || !h) {
+    const lain = err ? null : Object.values(histSnap).sort((x, y) => y.at - x.at)[0];
+    alert('Asisten Rekon\n\n' + (lain ? `Histori Bank yang terbuka adalah ${lain.acct}, bukan ${acc.acct}.\n\n` : err ? err + '\n\n' : 'Histori Bank belum dibuka.\n\n')
+      + `1. Buka Kas & Bank > Histori Bank di tab Accurate ini.\n2. Pilih rekening ${acc.acct}, isi tanggal sebulan penuh, lalu klik tombol refresh.\n3. Setelah tabelnya tampil, kembali ke Rekonsiliasi Bank dan klik tombol ini lagi.\n\nJangan klik tanda ✓ di Histori Bank: itu membatalkan rekonnya.`);
+    return;
+  }
+  histOn = h; infoNote = ''; run();
+  if (hist && hist.error) { alert('Asisten Rekon\n\n' + hist.error); histOn = null; run(); return; }
+  const c = {}; statusList().forEach(x => { c[x.st] = (c[x.st] || 0) + 1; });
+  infoNote = `Histori Bank ${h.from} s/d ${h.to} dibaca: ${hist.total} jurnal sudah ✓. Hasil di file: ${c.done || 0} baris sudah direkon${c.duga ? `, ${c.duga} perlu dicek` : ''}${c.belum ? `, ${c.belum} belum` : ''}.`;
+  const pd = s => parseDate(s, 2000, 'dmy'), ds = bankData.recs.map(b => b.date);
+  if (pd(h.from) > Math.min(...ds) || pd(h.to) < Math.max(...ds)) infoNote += ` Perhatian: rentang Histori Bank lebih pendek dari file mutasi (${fd(Math.min(...ds))}–${fd(Math.max(...ds))}), jadi baris di luar rentang itu tetap terbaca BELUM.`;
+  render();
+}
+let hist = null;
+
 /* ---------- menulis file Excel bertanda ---------- */
-const STAT = {done:'SUDAH DIREKON', part:'SEBAGIAN', cek:'SUDAH DIPERIKSA', belum:'BELUM', old:'SEBELUM TGL REKON'};
+const STAT = {done:'SUDAH DIREKON', part:'SEBAGIAN', cek:'SUDAH DIPERIKSA', duga:'PERLU DICEK', belum:'BELUM', old:'SEBELUM TGL REKON'};
 const jam = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
 function statusList(){
   const m = readTanda(), hint = new Map(), nos = g => g.k.map(k => k.ref || k.desc.slice(0, 30)).join(', ');
@@ -631,14 +796,16 @@ function statusList(){
     result.saran.forEach(g => g.b.forEach(b => hint.set(b.sig, `Perlu dicek: ${nos(g)} · ${g.why}`)));
     result.bankOnly.forEach(b => hint.set(b.sig, `Belum ada jurnalnya · ${guessCat(b)}`));
   }
+  const duga = new Map(); if (result && hist) hist.maybe.forEach(g => g.b.forEach(b => duga.set(b.sig, g)));
   const old = new Set(result ? result.bankOld.map(b => b.sig) : []);
   return bankData.recs.map(b => {
     const t = m[b.sig] || {}, s = stateOf(t, b.amt), refs = t.refs || [];
-    const o = {rec:b, st:s || (old.has(b.sig) ? 'old' : 'belum'), no:[...new Set(refs.map(r => r.no))].join(', '), tgl:'', note:'', data:''};
+    const o = {rec:b, st:s === 'part' ? s : s && s !== 'cek' ? s : duga.has(b.sig) ? 'duga' : s || (old.has(b.sig) ? 'old' : 'belum'), no:[...new Set(refs.map(r => r.no))].join(', '), tgl:'', note:'', data:''};
     if (t.man && !o.no) o.no = (String(t.note || '').match(/[A-Z0-9]{2,}[.\-\/][A-Z0-9.\-\/]*\d/i) || [''])[0];
     const last = refs.map(r => r.at).concat(t.at || []).filter(Boolean).sort().pop();
     if (s) o.tgl = last ? jam(last) : '';
-    if (s === 'done') o.note = t.man ? ['Ditandai manual', t.note].filter(Boolean).join(' · ') : (refs.some(r => r.via !== 'asisten') ? 'Dicentang langsung di Accurate (pasangan menurut saran asisten)' : 'Dicentang lewat asisten');
+    if (o.st === 'duga') { const g = duga.get(b.sig); o.no = [...new Set(g.k.map(k => k.ref))].join(', '); o.note = [`Kemungkinan sudah direkon (✓ di Histori Bank): ${g.why}`, t.note].filter(Boolean).join(' · '); }
+    else if (s === 'done') o.note = t.man ? ['Ditandai manual', t.note].filter(Boolean).join(' · ') : (refs.some(r => r.via === 'histori2') ? 'Sudah ✓ di Histori Bank · nominal kembar, no. bukti bisa tertukar antarbaris' : refs.some(r => r.via === 'histori') ? 'Sudah ✓ di Histori Bank' : refs.some(r => r.via !== 'asisten') ? 'Dicentang langsung di Accurate (pasangan menurut saran asisten)' : 'Dicentang lewat asisten');
     else if (s === 'part') o.note = `Baru tercocok ${fmt(matched(t))}, sisa ${fmt(b.amt - matched(t))}` + (hint.has(b.sig) ? ' · ' + hint.get(b.sig) : '');
     else if (s === 'cek') o.note = [t.note, hint.get(b.sig)].filter(Boolean).join(' · ');
     else if (o.st === 'old') o.note = `Tidak ada kartu pasangannya di layar; dianggap sudah direkon (rekon terakhir s.d. ${getCut()})`;
@@ -667,7 +834,7 @@ function zip(files){
 const xml = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const colName = i => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
 // Gaya sel = warna × jenis isi. Warna: 0 polos, lalu urutan FILL. Jenis: teks, tanggal, tanggal+jam, angka, tebal.
-const FILL = {done:['FFDDF3E4', 'FF1F9D55'], part:['FFFFEFC2', 'FF9A6700'], cek:['FFDCE9FB', 'FF1F5FB0'], belum:['FFFBE0DE', 'FFB3261E'], old:['FFECEFED', 'FF5A6761']};
+const FILL = {done:['FFDDF3E4', 'FF1F9D55'], part:['FFFFEFC2', 'FF9A6700'], cek:['FFDCE9FB', 'FF1F5FB0'], duga:['FFFFF6DB', 'FF8A6D00'], belum:['FFFBE0DE', 'FFB3261E'], old:['FFECEFED', 'FF5A6761']};
 const FK = Object.keys(FILL), KIND = ['t', 'd', 'dt', 'n', 'b'];
 const sty = (f, kind) => (f ? FK.indexOf(f) + 1 : 0) * KIND.length + KIND.indexOf(kind), HEAD = (FK.length + 1) * KIND.length;
 function stylesXml(){
@@ -724,7 +891,7 @@ function buildMarked(){
   const T = v => ({v, s:0}), B = v => ({v, s:sty(null, 'b')}), N = v => ({v:v / 100, s:sty(null, 'n')}), H = v => ({v, s:HEAD});
   const sum2 = [[B('Ringkasan tanda rekon')], [T('Rekening'), T(acc.acct)], [T('File mutasi asal'), T(bankData.name)], [T('Diperbarui'), T(jam(new Date().toISOString()))], [],
     [H('Status'), H('Jumlah baris'), H('Uang masuk'), H('Uang keluar'), H('Artinya')]]
-    .concat(['done', 'part', 'cek', 'belum', 'old'].map(k => { const t = tot[k] || {n:0, i:0, o:0}; return [{v:STAT[k], s:sty(k, 'b')}, T(t.n), N(t.i), N(t.o), T({done:'Jurnalnya sudah dicentang di Accurate', part:'Baru sebagian nominalnya yang dicentang (transfer gabungan / massal)', cek:'Sudah diperiksa orang, belum dicentang di Accurate', belum:'Masih harus dikerjakan', old:'Dianggap sudah direkon menurut tanggal rekon terakhir, tanpa no. bukti'}[k])]; }))
+    .concat(['done', 'part', 'cek', 'duga', 'belum', 'old'].map(k => { const t = tot[k] || {n:0, i:0, o:0}; return [{v:STAT[k], s:sty(k, 'b')}, T(t.n), N(t.i), N(t.o), T({done:'Jurnalnya sudah dicentang di Accurate', part:'Baru sebagian nominalnya yang dicentang (transfer gabungan / massal)', cek:'Sudah diperiksa orang, belum dicentang di Accurate', duga:'Kemungkinan sudah direkon (jurnalnya ✓ di Histori Bank), pasangannya perlu dipastikan', belum:'Masih harus dikerjakan', old:'Dianggap sudah direkon menurut tanggal rekon terakhir, tanpa no. bukti'}[k])]; }))
     .concat([[], [T('Unggah file ini lagi di Asisten Rekon untuk melanjutkan. Baris yang SUDAH DIREKON tidak akan dicocokkan lagi.')], [T('Boleh mengganti isi kolom "REKON: Status" sendiri (mis. SUDAH DIREKON). Judul kolom REKON jangan diubah.')]]);
   return workbook([{name:'Mutasi', rows, widths:widths.concat([20, 24, 18, 60, 10]), hide:W + 4, freeze:h + 1, filter:`A${h + 1}:${colName(W + 3)}${last + 1}`, active:true},
     {name:'Ringkasan', rows:sum2, widths:[24, 26, 18, 18, 70]}]);
@@ -918,6 +1085,7 @@ function run(){
   if (bankData.marks) { const n = harvest(bankData.recs, bankData.marks); bankData.marks = null; if (n) infoNote = `${n} baris bertanda dari file ini dikenali.`; }
   if (needAdopt) { needAdopt = false; const lost = adopt(); if (lost) infoNote = [infoNote, `${lost} tanda rekon di rentang tanggal ini tidak ketemu barisnya di file. Periksa baris yang masih BELUM.`].filter(Boolean).join(' '); }
   dropUndone();
+  hist = histOn && histOn.no === accDigits && !acc.reversed ? applyHist() : null;
   const tanda = readTanda(), fresh = []; let nDone = 0;
   bankData.recs.forEach(b => {
     const st = stateOf(tanda[b.sig], b.amt);
@@ -930,6 +1098,13 @@ function run(){
   const prt = result.pasti.filter(g => g.b.some(b => b.prt));
   if (prt.length) { result.pasti = result.pasti.filter(g => !prt.includes(g)); result.saran = prt.map(g => ({...g, why:'Sisa dari transfer gabungan yang sudah dicentang sebagian'})).concat(result.saran); }
   result.preUsed = nDone;
+  if (hist && hist.maybe.length) {
+    // Baris yang mungkin sudah direkon tidak diminta dijurnal lagi dan tidak boleh otomatis hijau.
+    const sg = new Set(hist.maybe.flatMap(g => g.b.map(b => b.sig))), kena = g => g.b.some(b => sg.has(b.sig)), hj = result.pasti.filter(kena);
+    result.bankOnly = result.bankOnly.filter(b => !sg.has(b.sig)); result.bankOld = result.bankOld.filter(b => !sg.has(b.sig));
+    result.pasti = result.pasti.filter(g => !kena(g));
+    result.saran = hj.map(g => ({...g, why:'Mutasi ini mungkin sudah direkon dengan jurnal lain (lihat "Kemungkinan sudah direkon")'})).concat(result.saran);
+  }
   autosave();
   mark(); render();
 }
@@ -942,7 +1117,7 @@ function tandaBox(){
     : dirty ? `<span class="bad">${savedAt ? 'Ada tanda baru yang' : 'Tanda sesi ini'} belum tersimpan ke file.</span> Klik Simpan sebelum menutup tab.`
     : savedAt ? `<span class="ok">Terunduh ${savedAt}: ${esc(savedName)}.</span>` : 'File asli dari bank tidak diubah; asisten membuat salinan yang setiap barisnya bertanda.';
   return `<div class="note" style="background:#eef6f2;color:#17201c"><h4>Tanda di file mutasi · ${L.length} baris</h4>
-    <div class="row" style="margin-bottom:6px">${tile('done', 'Sudah direkon')}${tile('part', 'Sebagian')}${tile('cek', 'Diperiksa')}${tile('belum', 'Belum')}${tile('old', 'Sebelum tgl rekon')}</div>
+    <div class="row" style="margin-bottom:6px">${tile('done', 'Sudah direkon')}${tile('part', 'Sebagian')}${tile('cek', 'Diperiksa')}${tile('duga', 'Perlu dicek')}${tile('belum', 'Belum')}${tile('old', 'Sebelum tgl rekon')}</div>
     <div class="row"><button id="ar-save" ${busy ? 'disabled' : ''}>Simpan file bertanda (Excel)</button></div>
     <div style="margin-top:6px">${state}</div>
     ${c('done') ? `<div style="margin-top:6px">${c('done')} baris yang sudah direkon tidak dicocokkan lagi, jadi tidak dobel. <button class="q" id="ar-forget" style="padding:1px 6px">Hapus semua tanda</button></div>` : ''}
@@ -992,6 +1167,7 @@ function render(){
     }
     if (warns.length) body += warns.map(w => `<div class="note warn">${w}</div>`).join('');
     body += `<div class="row"><button id="ar-file">${bankData ? 'Ganti file mutasi' : 'Pilih file mutasi bank'}</button><button class="q" id="ar-reload">Baca ulang Accurate</button>${bankData && result ? '<button class="q" id="ar-old">Ambil tanda dari file lama</button>' : ''}</div>`;
+    if (bankData && result) body += `<div class="row" style="align-items:center"><button id="ar-hist" ${busy ? 'disabled' : ''}>Baca yang sudah direkon dari Histori Bank</button>${histOn && hist ? `<small class="ok">✓ dipakai · dibaca ${jam(new Date(histOn.at).toISOString()).slice(11)}</small>` : ''}</div>`;
     if (!bankData) body += `<div class="note">Pilih file mutasi dari internet banking (KlikBCA Bisnis / BNIDirect), bukan laporan Accurate. Kalau sudah punya file bertanda (<b>… - REKON.xlsx</b>), pilih file itu untuk melanjutkan. File hanya dibaca di browser ini.</div>`;
   }
   if (result && !a.error) {
@@ -1023,6 +1199,11 @@ function render(){
         ? `<div class="rl" style="color:#8d5a0c"><span>↩ <s>${esc(e.noBukti)}</s> · dibatalkan di Accurate</span><span class="n"><s>${esc(e.nominal)}</s></span></div>`
         : `<div class="rl"><span>✓ ${esc(e.noBukti)} · ${esc(e.tanggal)}</span><span class="n">${esc(e.nominal)}</span></div>`).join('')}
       <div class="note" style="margin-top:6px">Salah centang? Buka Kas &amp; Bank → <b>Histori Bank</b>, cari no. bukti di atas, klik tanda ✓ di kolom # untuk membatalkan. Saat kembali ke sini, asisten mendeteksi pembatalannya sendiri.</div></div>`;
+    if (hist && hist.maybe.length) body += `<div><h4>Kemungkinan sudah direkon (${hist.maybe.reduce((s, g) => s + g.b.length, 0)} baris): pastikan</h4>
+      <div class="note">Jurnalnya sudah ✓ di Histori Bank, tapi pasangannya tidak bisa dipastikan sendiri. Kalau benar, klik <b>Benar</b>. Yang berubah hanya tanda di file mutasi.${hist.maybe.length > 1 ? ' <button class="q" id="ar-duga-all" style="padding:1px 8px">Semua benar</button>' : ''}</div>
+      ${hist.maybe.map((g, i) => `<div class="it"><small>${esc(g.why)}</small>${g.b.map(bankLine).join('')}${g.k.map(k => `<div class="rl"><span>Accurate ✓ ${fd(k.date)} · ${esc(k.ref)} · ${esc(k.desc.slice(0, 40))}</span><span class="n">${fmt(k.amt)}</span></div>`).join('')}
+        <div class="row" style="justify-content:flex-end;margin-top:4px"><button class="q" data-duga="${i}" style="padding:1px 8px">Benar, sudah direkon</button></div></div>`).join('')}</div>`;
+    if (hist && hist.left.length) body += `<div><h4>Sudah ✓ di Accurate, tapi tidak ada di file mutasi (${hist.left.length}): periksa</h4>${hist.left.map(k => `<div class="rl"><span>${fd(k.date)} · ${esc(k.ref)} · ${esc(k.desc.slice(0, 40))}</span><span class="n">${fmt(k.amt)}</span></div>`).join('')}</div>`;
     if (r.saran.length) body += `<div><h4>Saran untuk dicek (${r.saran.length})</h4>${r.saran.map((g, i) => item(g, i, 's')).join('')}</div>`;
     if (r.bookOnly.length) body += `<div><h4>Belum ada di mutasi bank (${r.bookOnly.length}): biarkan</h4>${r.bookOnly.map((k, i) => `<div class="it" data-go="n:${i}" title="Klik untuk menampilkan kartunya di Accurate"><div class="rl"><span>Accurate ${fd(k.date)} · ${esc(k.ref || k.desc.slice(0, 40))}</span><span class="n">${fmt(k.amt)}</span></div></div>`).join('')}</div>`;
     if (r.bankOnly.length) body += `<div><h4>Hanya di mutasi bank (${r.bankOnly.length}): perlu jurnal di Accurate</h4>${r.bankOnly.map(b => `<div class="it">${bankLine(b)}<small>${b.prt ? 'Sisa transfer yang baru tercocok sebagian' : 'Usulan: ' + esc(guessCat(b))}</small>${tandaBtns(b)}</div>`).join('')}</div>`;
@@ -1047,7 +1228,10 @@ function render(){
   on('ar-reload', () => { halted = ''; run(); });
   on('ar-save', saveMarked);
   on('ar-old', () => chooseFiles(true, takeMarks));
-  on('ar-forget', () => { if (!confirm('Hapus semua tanda rekon untuk baris di file ini?\n\nCentang di Accurate TIDAK berubah, tapi baris yang sudah direkon akan terbaca "belum" lagi.')) return; const m = readTanda(); bankData.recs.forEach(b => { delete m[b.sig]; }); writeTanda(m); dirty++; run(); });
+  on('ar-forget', () => { if (!confirm('Hapus semua tanda rekon untuk baris di file ini?\n\nCentang di Accurate TIDAK berubah, tapi baris yang sudah direkon akan terbaca "belum" lagi.')) return; const m = readTanda(); bankData.recs.forEach(b => { delete m[b.sig]; }); writeTanda(m); histOn = null; infoNote = ''; dirty++; run(); });
+  on('ar-hist', useHist);
+  on('ar-duga-all', () => { const l = hist.maybe, n = l.reduce((s, g) => s + g.b.length, 0); if (confirm(`Tandai ${n} baris ini SUDAH DIREKON?\n\nJurnal pasangannya sudah ✓ di Accurate. Yang berubah hanya tanda di file mutasi; di Accurate tidak ada yang diklik.`)) confirmHist(l); });
+  p.querySelectorAll('[data-duga]').forEach(el => el.onclick = ev => { ev.stopPropagation(); const g = hist && hist.maybe[+el.dataset.duga]; if (g) confirmHist([g]); });
   p.querySelectorAll('[data-tanda]').forEach(el => el.onclick = ev => {
     ev.stopPropagation();
     const b = bankData.recs.find(x => x.row === +el.dataset.row), kind = el.dataset.tanda; if (!b) return;
@@ -1109,7 +1293,7 @@ function pickFile(){
     try {
       const d = await readMutasi(f);
       clearTimeout(saveTimer); await saving;
-      bankData = d; needAdopt = true; saveHandle = null; savedAt = savedName = saveErr = infoNote = ''; dirty = 0;
+      bankData = d; histOn = null; needAdopt = true; saveHandle = null; savedAt = savedName = saveErr = infoNote = ''; dirty = 0;
       run();
     } catch (e) { alert('Asisten Rekon: ' + e.message); }
   });
@@ -1146,6 +1330,7 @@ function exportCsv(){
     rows.push([i ? '' : status, i ? '' : g.why, k ? dt(k.date) : '', k ? k.ref : '', k ? k.desc : '', k ? num(k.amt) : '', b ? dt(b.date) : '', b ? b.desc : '', b ? num(b.amt) : '']); } };
   r.pasti.forEach(g => grp('PASTI', g));
   r.saran.forEach(g => grp('SARAN - PERLU DICEK', g));
+  if (hist) { hist.maybe.forEach(g => grp('KEMUNGKINAN SUDAH DIREKON - PERLU DICEK', g)); hist.left.forEach(k => rows.push(['SUDAH CENTANG TAPI TIDAK ADA DI FILE', 'Jurnal sudah ✓ di Histori Bank, mutasinya tidak ketemu', dt(k.date), k.ref, k.desc, num(k.amt), '', '', ''])); }
   r.bookOnly.forEach(k => rows.push(['BELUM DI BANK', 'Jurnal belum ada di mutasi bank', dt(k.date), k.ref, k.desc, num(k.amt), '', '', '']));
   r.bankOnly.forEach(b => rows.push(['HANYA DI BANK', 'Usulan: ' + guessCat(b), '', '', '', '', dt(b.date), b.desc, num(b.amt)]));
   if (bankData.close != null && ac.saldo != null) {
@@ -1176,6 +1361,7 @@ function copyResult(){
   L.push(`Kartu ${a.recs.length}/${a.pending} · saldo buku ${fmt(a.saldo)} · saldo bank ${fmt(bankData.open)} -> ${fmt(bankData.close)} · no rek file ${bankData.acctNo}`);
   L.push(`PASTI ${r.pasti.length} · SARAN ${r.saran.length} · HANYA BANK ${r.bankOnly.length} · HANYA ACCURATE ${r.bookOnly.length} · SUDAH DIREKON SEBELUMNYA ${r.bankOld.length} (s.d. ${getCut() || '-'})`);
   const g = x => x.b.map(b => `  B ${fd(b.date)} ${fmt(b.amt)} ${b.desc.slice(0, 60)} | berita: ${berita(b.desc).slice(0, 60)}`).concat(x.k.map(k => `  A ${fd(k.date)} ${fmt(k.amt)} ${k.ref} ${k.desc.slice(0, 50)}`)).join('\n');
+  if (hist) { L.push(`--- HISTORI BANK ${histOn.from}-${histOn.to} · ✓ ${hist.total} · perlu dicek ${hist.maybe.length} · tidak ada di file ${hist.left.length}`); hist.maybe.forEach(x => L.push('* ' + x.why + '\n' + g(x))); hist.left.forEach(k => L.push(`  ✓ ${fd(k.date)} ${fmt(k.amt)} ${k.ref} ${k.desc.slice(0, 50)}`)); }
   L.push('--- SARAN'); r.saran.forEach(x => L.push('* ' + x.why + '\n' + g(x)));
   L.push('--- HANYA BANK'); r.bankOnly.forEach(b => L.push(`  ${fd(b.date)} ${fmt(b.amt)} ${b.desc.slice(0, 60)}`));
   L.push('--- HANYA ACCURATE'); r.bookOnly.forEach(k => L.push(`  ${fd(k.date)} ${fmt(k.amt)} ${k.ref} ${k.desc.slice(0, 50)}`));
@@ -1184,13 +1370,15 @@ function copyResult(){
   (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => alert('Hasil tersalin. Tempel (Cmd + V) di chat Claude.'), () => { if (typeof copy === 'function') { copy(t); alert('Hasil tersalin.'); } else prompt('Salin teks ini:', t); });
 }
 
-window.__ASISTEN_REKON__ = {parseCSV, parseBank, classify, parseAmount, parseDate};
+window.__ASISTEN_REKON__ = {matchHist, parseCSV, parseBank, classify, parseAmount, parseDate};
 if (typeof document === 'undefined' || !document.body) return;
 
 // Tombol "Asisten Rekon" hanya tampil saat halaman Rekonsiliasi Bank terlihat. Saat akun atau tanggal
 // di layar diganti (daftar kartu berubah), panel membaca ulang dan mencocokkan ulang sendiri.
 let watched = null, mo = null, deb = null;
 function tick(){
+  // Selagi Histori Bank terlihat, isinya diingat (hanya di memori tab ini) supaya bisa dipakai di Rekonsiliasi Bank.
+  snapHist(true);
   const root = visibleRoot();
   const panel = document.getElementById('ar-panel');
   let btn = document.getElementById('ar-launch');
